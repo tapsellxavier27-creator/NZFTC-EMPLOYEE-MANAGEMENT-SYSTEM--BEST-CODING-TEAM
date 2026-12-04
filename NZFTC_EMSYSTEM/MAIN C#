@@ -1,0 +1,1223 @@
+using System;
+using Npgsql;
+
+public class User
+{
+    public int UserID { get; }
+    public string Username { get; }
+    public string Role { get; }
+
+    public User(int userID, string username, string role)
+    {
+        UserID = userID;
+        Username = username;
+        Role = role;
+    }
+
+    public static User? Authenticate(NpgsqlConnection connection, string username, string password)
+    {
+        const string sql = @"
+            SELECT userid, username, password, role
+            FROM users
+            WHERE username = @username;";
+
+        using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("username", username);
+        using var reader = command.ExecuteReader();
+
+        if (!reader.Read() || password != reader.GetString(2))
+        {
+            return null;
+        }
+
+        return new User(reader.GetInt32(0), reader.GetString(1), reader.GetString(3));
+    }
+}
+
+public sealed class Admin : User
+{
+    private readonly NpgsqlConnection _connection;
+    private readonly LeaveRequest _leaveRequests;
+    private readonly Payroll _payroll;
+    private readonly Grievance _grievance;
+
+    public Admin(User user, NpgsqlConnection connection, LeaveRequest leaveRequests, Payroll payroll, Grievance grievance)
+        : base(user.UserID, user.Username, user.Role)
+    {
+        _connection = connection;
+        _leaveRequests = leaveRequests;
+        _payroll = payroll;
+        _grievance = grievance;
+    }
+
+    public void RunMenu()
+    {
+        bool running = true;
+
+        while (running)
+        {
+            Console.WriteLine("\n===== ADMIN MENU =====");
+            Console.WriteLine("1. Employee Management");
+            Console.WriteLine("2. Leave Management");
+            Console.WriteLine("3. Payroll Management");
+            Console.WriteLine("4. Company Information");
+            Console.WriteLine("5. Holiday Management");
+            Console.WriteLine("6. Grievance Management");
+            Console.WriteLine("7. Logout");
+
+            Console.Write("Select an option: ");
+            string choice = Console.ReadLine();
+
+            switch (choice)
+            {
+                case "1":
+                    EmployeeManagement();
+                    break;
+
+                case "2":
+                    _leaveRequests.ManageAsAdmin();
+                    break;
+
+                case "3":
+                    _payroll.ManageAsAdmin();
+                    break;
+
+                case "4":
+                    CompanyInformation();
+                    break;
+
+                case "5":
+                    HolidayManagement();
+                    break;
+
+                case "6":
+                    _grievance.ManageAsAdmin();
+                    break;
+
+                case "7":
+                    running = false;
+                    Console.WriteLine("Logging out...");
+                    break;
+
+                default:
+                    Console.WriteLine("Invalid option. Try again.");
+                    break;
+            }
+        }
+    }
+
+
+    public void EmployeeManagement()
+    {
+        Console.WriteLine("\n===== EMPLOYEE MANAGEMENT =====");
+        Console.WriteLine("1. View Employees");
+        Console.WriteLine("2. Update Employee Salary and Tax Rate");
+        Console.WriteLine("3. Add Employment History");
+        Console.WriteLine("4. Add Performance Evaluation");
+        Console.WriteLine("5. Add Training Record");
+
+        Console.Write("Select an option: ");
+        string choice = Console.ReadLine();
+
+        if (choice == "1")
+        {
+            string sql = @"
+                    SELECT u.UserID, u.Username, e.FullName,
+                           e.Salary, e.TaxRate, e.LeaveBalance
+                    FROM Users u
+                    JOIN Employees e ON u.UserID = e.UserID
+                    WHERE u.Role = 'Employee';";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    Console.WriteLine("\nUser ID: " + reader.GetInt32(0));
+                    Console.WriteLine("Username: " + reader.GetString(1));
+                    Console.WriteLine("Name: " + reader.GetString(2));
+                    Console.WriteLine("Salary: $" + reader.GetDecimal(3));
+                    Console.WriteLine("Tax Rate: " + reader.GetDecimal(4) + "%");
+                    Console.WriteLine("Leave Balance: " + reader.GetDecimal(5));
+                }
+            }
+        }
+        else if (choice == "2")
+        {
+            Console.Write("Enter employee User ID: ");
+            int id = int.Parse(Console.ReadLine());
+
+            Console.Write("Enter new salary: ");
+            decimal salary = decimal.Parse(Console.ReadLine());
+
+            Console.Write("Enter tax rate (%): ");
+            decimal taxRate = decimal.Parse(Console.ReadLine());
+
+            string sql = @"
+                    UPDATE Employees
+                    SET Salary = @salary, TaxRate = @taxRate
+                    WHERE UserID = @id;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("salary", salary);
+                cmd.Parameters.AddWithValue("taxRate", taxRate);
+                cmd.Parameters.AddWithValue("id", id);
+
+                Console.WriteLine(cmd.ExecuteNonQuery() > 0
+                    ? "Employee information updated."
+                    : "Employee not found.");
+            }
+        }
+        else if (choice == "3")
+        {
+            Console.Write("Enter employee User ID: ");
+            int id = int.Parse(Console.ReadLine());
+
+            Console.Write("Enter employment history: ");
+            string details = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO EmployeeHistory (UserID, HistoryDetails)
+                    VALUES (@id, @details);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("details", details);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Employment history added.");
+        }
+        else if (choice == "4")
+        {
+            Console.Write("Enter employee User ID: ");
+            int id = int.Parse(Console.ReadLine());
+
+            Console.Write("Enter performance evaluation: ");
+            string details = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO PerformanceEvaluations
+                    (UserID, EvaluationDetails, EvaluationDate)
+                    VALUES (@id, @details, CURRENT_DATE);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("details", details);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Performance evaluation added.");
+        }
+        else if (choice == "5")
+        {
+            Console.Write("Enter employee User ID: ");
+            int id = int.Parse(Console.ReadLine());
+
+            Console.Write("Enter training details: ");
+            string details = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO TrainingRecords
+                    (UserID, TrainingDetails, TrainingDate)
+                    VALUES (@id, @details, CURRENT_DATE);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("details", details);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Training record added.");
+        }
+        else
+        {
+            Console.WriteLine("Invalid option.");
+        }
+    }
+
+
+    public void CompanyInformation()
+    {
+        Console.WriteLine("\n===== COMPANY INFORMATION =====");
+        Console.WriteLine("1. View Company Information");
+        Console.WriteLine("2. Update Company Information");
+
+        Console.Write("Select an option: ");
+        string choice = Console.ReadLine();
+
+        if (choice == "1")
+        {
+            string sql = @"
+                    SELECT CompanyName, Address, Phone, Email
+                    FROM CompanyInformation
+                    WHERE CompanyID = 1;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                if (reader.Read())
+                {
+                    Console.WriteLine("Company: " + reader.GetString(0));
+                    Console.WriteLine("Address: " + reader.GetString(1));
+                    Console.WriteLine("Phone: " + reader.GetString(2));
+                    Console.WriteLine("Email: " + reader.GetString(3));
+                }
+                else
+                {
+                    Console.WriteLine("Company information not found.");
+                }
+            }
+        }
+        else if (choice == "2")
+        {
+            Console.Write("Company name: ");
+            string name = Console.ReadLine();
+
+            Console.Write("Address: ");
+            string address = Console.ReadLine();
+
+            Console.Write("Phone: ");
+            string phone = Console.ReadLine();
+
+            Console.Write("Email: ");
+            string email = Console.ReadLine();
+
+            string sql = @"
+                    UPDATE CompanyInformation
+                    SET CompanyName = @name,
+                        Address = @address,
+                        Phone = @phone,
+                        Email = @email
+                    WHERE CompanyID = 1;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("name", name);
+                cmd.Parameters.AddWithValue("address", address);
+                cmd.Parameters.AddWithValue("phone", phone);
+                cmd.Parameters.AddWithValue("email", email);
+
+                Console.WriteLine(cmd.ExecuteNonQuery() > 0
+                    ? "Company information updated."
+                    : "Company information not found. Add a company record first.");
+            }
+        }
+        else
+        {
+            Console.WriteLine("Invalid option.");
+        }
+    }
+
+
+    public void HolidayManagement()
+    {
+        Console.WriteLine("\n===== HOLIDAY MANAGEMENT =====");
+        Console.WriteLine("1. Add Holiday");
+        Console.WriteLine("2. Add Company Event");
+        Console.WriteLine("3. View Holidays and Events");
+
+        Console.Write("Select an option: ");
+        string choice = Console.ReadLine();
+
+        if (choice == "1")
+        {
+            Console.Write("Holiday name: ");
+            string name = Console.ReadLine();
+
+            Console.Write("Holiday date (YYYY-MM-DD): ");
+            DateTime date = DateTime.Parse(Console.ReadLine());
+
+            Console.Write("Description: ");
+            string description = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO Holidays
+                    (HolidayName, HolidayDate, Description)
+                    VALUES (@name, @date, @description);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("name", name);
+                cmd.Parameters.AddWithValue("date", date);
+                cmd.Parameters.AddWithValue("description", description);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Holiday added.");
+        }
+        else if (choice == "2")
+        {
+            Console.Write("Event name: ");
+            string name = Console.ReadLine();
+
+            Console.Write("Event date (YYYY-MM-DD): ");
+            DateTime date = DateTime.Parse(Console.ReadLine());
+
+            Console.Write("Description: ");
+            string description = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO CompanyEvents
+                    (EventName, EventDate, Description)
+                    VALUES (@name, @date, @description);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("name", name);
+                cmd.Parameters.AddWithValue("date", date);
+                cmd.Parameters.AddWithValue("description", description);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Company event added.");
+        }
+        else if (choice == "3")
+        {
+            Employee.ViewHolidayLists(_connection);
+        }
+        else
+        {
+            Console.WriteLine("Invalid option.");
+        }
+    }
+
+
+}
+
+public sealed class Employee : User
+{
+    private readonly NpgsqlConnection _connection;
+    private readonly LeaveRequest _leaveRequests;
+    private readonly Payroll _payroll;
+    private readonly Grievance _grievance;
+
+    public Employee(User user, NpgsqlConnection connection, LeaveRequest leaveRequests, Payroll payroll, Grievance grievance)
+        : base(user.UserID, user.Username, user.Role)
+    {
+        _connection = connection;
+        _leaveRequests = leaveRequests;
+        _payroll = payroll;
+        _grievance = grievance;
+    }
+
+    public void RunMenu()
+    {
+        bool running = true;
+
+        while (running)
+        {
+            Console.WriteLine("\n===== EMPLOYEE MENU =====");
+            Console.WriteLine("1. View My Information");
+            Console.WriteLine("2. Update My Information");
+            Console.WriteLine("3. Apply for Leave");
+            Console.WriteLine("4. View Leave Balance");
+            Console.WriteLine("5. View My Payslips");
+            Console.WriteLine("6. View Holiday Lists");
+            Console.WriteLine("7. Grievances");
+            Console.WriteLine("8. Logout");
+
+            Console.Write("Select an option: ");
+            string choice = Console.ReadLine();
+
+            switch (choice)
+            {
+                case "1":
+                    ViewMyInformation();
+                    break;
+
+                case "2":
+                    UpdateMyInformation();
+                    break;
+
+                case "3":
+                    _leaveRequests.ApplyForEmployee(UserID);
+                    break;
+
+                case "4":
+                    _leaveRequests.ShowBalance(UserID);
+                    break;
+
+                case "5":
+                    _payroll.ShowForEmployee(UserID);
+                    break;
+
+                case "6":
+                    ViewHolidayLists(_connection);
+                    break;
+
+                case "7":
+                    _grievance.EmployeeMenu(UserID);
+                    break;
+
+                case "8":
+                    running = false;
+                    Console.WriteLine("Logging out...");
+                    break;
+
+                default:
+                    Console.WriteLine("Invalid option. Try again.");
+                    break;
+            }
+        }
+    }
+
+
+    public void ViewMyInformation()
+    {
+        string sql = @"
+                SELECT u.Username, e.Salary, e.LeaveBalance
+                FROM Users u
+                JOIN Employees e ON u.UserID = e.UserID
+                WHERE u.UserID = @UserID;";
+
+        using (var cmd = new NpgsqlCommand(sql, _connection))
+        {
+            cmd.Parameters.AddWithValue("UserID", UserID);
+
+            using (var reader = cmd.ExecuteReader())
+            {
+                if (reader.Read())
+                {
+                    string username = reader.GetString(0);
+                    decimal salary = reader.GetDecimal(1);
+                    decimal leaveBalance = reader.GetDecimal(2);
+
+                    Console.WriteLine("\n===== MY INFORMATION =====");
+                    Console.WriteLine("Username: " + username);
+                    Console.WriteLine("Salary: $" + salary);
+                    Console.WriteLine("Leave Balance: " + leaveBalance);
+                }
+                else
+                {
+                    Console.WriteLine("Employee information not found.");
+                }
+            }
+        }
+    }
+
+
+    public void UpdateMyInformation()
+    {
+        Console.WriteLine("\n===== UPDATE MY INFORMATION =====");
+
+        Console.Write("Enter your full name: ");
+        string name = Console.ReadLine();
+
+        Console.Write("Enter your email: ");
+        string email = Console.ReadLine();
+
+        Console.Write("Enter your phone number: ");
+        string phone = Console.ReadLine();
+
+        Console.Write("Enter your address: ");
+        string address = Console.ReadLine();
+
+        string sql = @"
+                UPDATE Employees
+                SET FullName = @name,
+                    Email = @email,
+                    Phone = @phone,
+                    Address = @address
+                WHERE UserID = @UserID;";
+
+        using (var cmd = new NpgsqlCommand(sql, _connection))
+        {
+            cmd.Parameters.AddWithValue("name", name);
+            cmd.Parameters.AddWithValue("email", email);
+            cmd.Parameters.AddWithValue("phone", phone);
+            cmd.Parameters.AddWithValue("address", address);
+            cmd.Parameters.AddWithValue("UserID", UserID);
+
+            Console.WriteLine(cmd.ExecuteNonQuery() > 0
+                ? "Your information has been updated."
+                : "Employee information not found.");
+        }
+    }
+
+
+    public static void ViewHolidayLists(NpgsqlConnection connection)
+    {
+        Console.WriteLine("\n===== UPCOMING HOLIDAYS =====");
+
+        string holidaySQL = @"
+                SELECT HolidayName, HolidayDate, Description
+                FROM Holidays
+                WHERE HolidayDate >= CURRENT_DATE
+                ORDER BY HolidayDate;";
+
+        using (var cmd = new NpgsqlCommand(holidaySQL, connection))
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                Console.WriteLine("\nHoliday: " + reader.GetString(0));
+                Console.WriteLine("Date: " + reader.GetDateTime(1).ToShortDateString());
+                Console.WriteLine("Description: " + reader.GetString(2));
+            }
+        }
+
+        Console.WriteLine("\n===== UPCOMING COMPANY EVENTS =====");
+
+        string eventSQL = @"
+                SELECT EventName, EventDate, Description
+                FROM CompanyEvents
+                WHERE EventDate >= CURRENT_DATE
+                ORDER BY EventDate;";
+
+        using (var cmd = new NpgsqlCommand(eventSQL, connection))
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                Console.WriteLine("\nEvent: " + reader.GetString(0));
+                Console.WriteLine("Date: " + reader.GetDateTime(1).ToShortDateString());
+                Console.WriteLine("Description: " + reader.GetString(2));
+            }
+        }
+    }
+
+
+}
+
+public sealed class LeaveRequest
+{
+    private readonly NpgsqlConnection _connection;
+
+    public LeaveRequest(NpgsqlConnection connection) => _connection = connection;
+
+    public void ManageAsAdmin()
+    {
+        Console.WriteLine("\n===== LEAVE MANAGEMENT =====");
+        Console.WriteLine("1. View Leave Requests");
+        Console.WriteLine("2. Approve Leave Request");
+        Console.WriteLine("3. Reject Leave Request");
+        Console.WriteLine("4. Set Leave Policy");
+
+        Console.Write("Select an option: ");
+        string choice = Console.ReadLine();
+
+        if (choice == "1")
+        {
+            string sql = @"
+                    SELECT RequestID, UserID, StartDate,
+                           EndDate, Reason, Status
+                    FROM LeaveRequests
+                    ORDER BY RequestID;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    Console.WriteLine("\nRequest ID: " + reader.GetInt32(0));
+                    Console.WriteLine("Employee ID: " + reader.GetInt32(1));
+                    Console.WriteLine("Start Date: " + reader.GetDateTime(2).ToShortDateString());
+                    Console.WriteLine("End Date: " + reader.GetDateTime(3).ToShortDateString());
+                    Console.WriteLine("Reason: " + reader.GetString(4));
+                    Console.WriteLine("Status: " + reader.GetString(5));
+                }
+            }
+        }
+        else if (choice == "2" || choice == "3")
+        {
+            Console.Write("Enter leave Request ID: ");
+            int requestID = int.Parse(Console.ReadLine());
+
+            string status = choice == "2" ? "Approved" : "Rejected";
+
+            string sql = @"
+                    UPDATE LeaveRequests
+                    SET Status = @status
+                    WHERE RequestID = @id AND Status = 'Pending';";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("status", status);
+                cmd.Parameters.AddWithValue("id", requestID);
+
+                Console.WriteLine(cmd.ExecuteNonQuery() > 0
+                    ? "Leave request " + status + "."
+                    : "Pending leave request not found.");
+            }
+        }
+        else if (choice == "4")
+        {
+            Console.Write("Enter policy name: ");
+            string name = Console.ReadLine();
+
+            Console.Write("Enter allowed leave days: ");
+            int days = int.Parse(Console.ReadLine());
+
+            Console.Write("Enter policy description: ");
+            string description = Console.ReadLine();
+
+            string sql = @"
+                    INSERT INTO LeavePolicies
+                    (PolicyName, DaysAllowed, Description)
+                    VALUES (@name, @days, @description);";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("name", name);
+                cmd.Parameters.AddWithValue("days", days);
+                cmd.Parameters.AddWithValue("description", description);
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("Leave policy added.");
+        }
+        else
+        {
+            Console.WriteLine("Invalid option.");
+        }
+    }
+
+
+    public void ApplyForEmployee(int userID)
+{
+    Console.WriteLine("\n===== APPLY FOR LEAVE =====");
+
+    Console.Write("Enter leave type (Annual Leave / Sick Leave): ");
+    string leaveType = Console.ReadLine();
+
+    Console.Write("Enter start date (YYYY-MM-DD): ");
+    DateTime startDate = DateTime.Parse(Console.ReadLine());
+
+    Console.Write("Enter end date (YYYY-MM-DD): ");
+    DateTime endDate = DateTime.Parse(Console.ReadLine());
+
+    Console.Write("Enter reason for leave: ");
+    string reason = Console.ReadLine();
+
+    if (endDate < startDate)
+    {
+        Console.WriteLine("End date cannot be before start date.");
+        return;
+    }
+
+    string sql = @"
+        INSERT INTO LeaveRequests
+        (UserID, LeaveType, StartDate, EndDate, Reason, Status)
+        VALUES (@userID, @leaveType, @startDate, @endDate, @reason, 'Pending');";
+
+    using (var cmd = new NpgsqlCommand(sql, _connection))
+    {
+        cmd.Parameters.AddWithValue("userID", userID);
+        cmd.Parameters.AddWithValue("leaveType", leaveType);
+        cmd.Parameters.AddWithValue("startDate", startDate);
+        cmd.Parameters.AddWithValue("endDate", endDate);
+        cmd.Parameters.AddWithValue("reason", reason);
+
+        cmd.ExecuteNonQuery();
+    }
+
+    Console.WriteLine("Leave request submitted.");
+}
+
+
+    public void ShowBalance(int userID)
+    {
+        string sql = @"
+                SELECT LeaveBalance
+                FROM Employees
+                WHERE UserID = @userID;";
+
+        using (var cmd = new NpgsqlCommand(sql, _connection))
+        {
+            cmd.Parameters.AddWithValue("userID", userID);
+
+            object result = cmd.ExecuteScalar();
+
+            if (result != null && result != DBNull.Value)
+                Console.WriteLine("Your leave balance: " + result + " days");
+            else
+                Console.WriteLine("Leave balance not found.");
+        }
+    }
+
+
+}
+
+public sealed class Payroll
+{
+    private readonly NpgsqlConnection _connection;
+
+    public Payroll(NpgsqlConnection connection) => _connection = connection;
+
+    public void ManageAsAdmin()
+    {
+        Console.WriteLine("\n===== PAYROLL MANAGEMENT =====");
+        Console.WriteLine("1. Generate Employee Payslip");
+        Console.WriteLine("2. View Payroll Reports");
+        Console.WriteLine("3. Configure Default Tax Rate");
+
+        Console.Write("Select an option: ");
+        string choice = Console.ReadLine();
+
+        if (choice == "1")
+        {
+            Console.Write("Enter employee User ID: ");
+            int id = int.Parse(Console.ReadLine());
+
+            string sql = @"
+                    SELECT Salary, TaxRate
+                    FROM Employees
+                    WHERE UserID = @id;";
+
+            decimal salary;
+            decimal taxRate;
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+
+                using (var reader = cmd.ExecuteReader())
+                {
+                    if (!reader.Read())
+                    {
+                        Console.WriteLine("Employee not found.");
+                        return;
+                    }
+
+                    salary = reader.GetDecimal(0);
+                    taxRate = reader.GetDecimal(1);
+                }
+            }
+
+            decimal tax = salary * taxRate / 100;
+            decimal netSalary = salary - tax;
+
+            string insert = @"
+    INSERT INTO Payslips
+    (UserID, PayPeriod_Start, PayPeriod_End,
+     GrossSalary, TaxDeductions, OtherDeductions,
+     NetSalary, PaymentDate, PayDate, TaxDeducted)
+    VALUES
+    (@id, CURRENT_DATE, CURRENT_DATE,
+     @salary, @tax, 0,
+     @net, CURRENT_DATE, CURRENT_DATE, @tax);";
+
+            using (var cmd = new NpgsqlCommand(insert, _connection))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("salary", salary);
+                cmd.Parameters.AddWithValue("tax", tax);
+                cmd.Parameters.AddWithValue("net", netSalary);
+
+                cmd.ExecuteNonQuery();
+            }
+
+            Console.WriteLine("\n===== PAYSLIP GENERATED =====");
+            Console.WriteLine("Gross Salary: $" + salary);
+            Console.WriteLine("Tax Deducted: $" + tax);
+            Console.WriteLine("Net Salary: $" + netSalary);
+        }
+        else if (choice == "2")
+        {
+            string sql = @"
+                    SELECT UserID, PayDate, GrossSalary,
+                           TaxDeducted, NetSalary
+                    FROM Payslips
+                    ORDER BY PayDate DESC;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    Console.WriteLine("\nEmployee ID: " + reader.GetInt32(0));
+                    Console.WriteLine("Pay Date: " + reader.GetDateTime(1).ToShortDateString());
+                    Console.WriteLine("Gross Salary: $" + reader.GetDecimal(2));
+                    Console.WriteLine("Tax: $" + reader.GetDecimal(3));
+                    Console.WriteLine("Net Salary: $" + reader.GetDecimal(4));
+                }
+            }
+        }
+        else if (choice == "3")
+        {
+            Console.Write("Enter default tax rate (%): ");
+            decimal rate = decimal.Parse(Console.ReadLine());
+
+            if (rate < 0 || rate > 100)
+            {
+                Console.WriteLine("Invalid tax rate.");
+                return;
+            }
+
+            string sql = @"
+                    UPDATE PayrollSettings
+                    SET DefaultTaxRate = @rate
+                    WHERE SettingID = 1;";
+
+            using (var cmd = new NpgsqlCommand(sql, _connection))
+            {
+                cmd.Parameters.AddWithValue("rate", rate);
+
+                if (cmd.ExecuteNonQuery() == 0)
+                {
+                    string insert = @"
+                            INSERT INTO PayrollSettings
+                            (SettingID, DefaultTaxRate)
+                            VALUES (1, @rate);";
+
+                    using (var insertCmd = new NpgsqlCommand(insert, _connection))
+                    {
+                        insertCmd.Parameters.AddWithValue("rate", rate);
+                        insertCmd.ExecuteNonQuery();
+                    }
+                }
+            }
+
+            Console.WriteLine("Default tax rate updated.");
+        }
+        else
+        {
+            Console.WriteLine("Invalid option.");
+        }
+    }
+
+
+    public void ShowForEmployee(int userID)
+    {
+        string sql = @"
+                SELECT PayDate, GrossSalary, TaxDeducted, NetSalary
+                FROM Payslips
+                WHERE UserID = @userID
+                ORDER BY PayDate DESC;";
+
+        using (var cmd = new NpgsqlCommand(sql, _connection))
+        {
+            cmd.Parameters.AddWithValue("userID", userID);
+
+            using (var reader = cmd.ExecuteReader())
+            {
+                Console.WriteLine("\n===== MY PAYSLIPS =====");
+
+                bool found = false;
+
+                while (reader.Read())
+                {
+                    found = true;
+
+                    Console.WriteLine("\nPay Date: " + reader.GetDateTime(0).ToShortDateString());
+                    Console.WriteLine("Gross Salary: $" + reader.GetDecimal(1));
+                    Console.WriteLine("Tax Deducted: $" + reader.GetDecimal(2));
+                    Console.WriteLine("Net Salary: $" + reader.GetDecimal(3));
+                }
+
+                if (!found)
+                    Console.WriteLine("No payslips found.");
+            }
+        }
+    }
+
+
+}
+
+public sealed class Grievance
+{
+    private readonly NpgsqlConnection _connection;
+
+    public Grievance(NpgsqlConnection connection) => _connection = connection;
+
+    public void EmployeeMenu(int userID)
+    {
+        bool running = true;
+        while (running)
+        {
+            Console.WriteLine("\n===== GRIEVANCES =====");
+            Console.WriteLine("1. Submit a grievance");
+            Console.WriteLine("2. View my grievances");
+            Console.WriteLine("3. Back");
+            Console.Write("Select an option: ");
+
+            switch (Console.ReadLine())
+            {
+                case "1": Submit(userID); break;
+                case "2": ViewForEmployee(userID); break;
+                case "3": running = false; break;
+                default: Console.WriteLine("Invalid option."); break;
+            }
+        }
+    }
+
+    public void ManageAsAdmin()
+    {
+        bool running = true;
+        while (running)
+        {
+            Console.WriteLine("\n===== GRIEVANCE MANAGEMENT =====");
+            Console.WriteLine("1. View all grievances");
+            Console.WriteLine("2. Update grievance status");
+            Console.WriteLine("3. Back");
+            Console.Write("Select an option: ");
+
+            switch (Console.ReadLine())
+            {
+                case "1": ViewAll(); break;
+                case "2": UpdateStatus(); break;
+                case "3": running = false; break;
+                default: Console.WriteLine("Invalid option."); break;
+            }
+        }
+    }
+
+    private void Submit(int userID)
+    {
+        Console.Write("Subject: ");
+        string subject = Console.ReadLine() ?? string.Empty;
+        Console.Write("Description: ");
+        string description = Console.ReadLine() ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(description))
+        {
+            Console.WriteLine("Subject and description are required.");
+            return;
+        }
+
+        const string sql = @"
+            INSERT INTO grievances (userid, subject, description)
+            VALUES (@userID, @subject, @description)
+            RETURNING grievanceid;";
+
+        using var command = new NpgsqlCommand(sql, _connection);
+        command.Parameters.AddWithValue("userID", userID);
+        command.Parameters.AddWithValue("subject", subject);
+        command.Parameters.AddWithValue("description", description);
+        int grievanceID = Convert.ToInt32(command.ExecuteScalar());
+        Console.WriteLine($"Grievance {grievanceID} submitted. Status: Pending.");
+    }
+
+    private void ViewForEmployee(int userID)
+    {
+        const string sql = @"
+            SELECT grievanceid, subject, description, status, submitted_at, resolved_at
+            FROM grievances
+            WHERE userid = @userID
+            ORDER BY submitted_at DESC;";
+
+        using var command = new NpgsqlCommand(sql, _connection);
+        command.Parameters.AddWithValue("userID", userID);
+        using var reader = command.ExecuteReader();
+        bool found = false;
+
+        while (reader.Read())
+        {
+            found = true;
+            Console.WriteLine($"\nGrievance ID: {reader.GetInt32(0)}");
+            Console.WriteLine($"Subject: {reader.GetString(1)}");
+            Console.WriteLine($"Description: {reader.GetString(2)}");
+            Console.WriteLine($"Status: {reader.GetString(3)}");
+            Console.WriteLine($"Submitted: {reader.GetDateTime(4):d}");
+            Console.WriteLine(reader.IsDBNull(5) ? "Resolved: Not resolved" : $"Resolved: {reader.GetDateTime(5):d}");
+        }
+
+        if (!found) Console.WriteLine("No grievances found.");
+    }
+
+    private void ViewAll()
+    {
+        const string sql = @"
+            SELECT g.grievanceid, g.userid, u.username, g.subject, g.description,
+                   g.status, g.submitted_at, g.resolved_at
+            FROM grievances g
+            JOIN users u ON g.userid = u.userid
+            ORDER BY g.submitted_at DESC;";
+
+        using var command = new NpgsqlCommand(sql, _connection);
+        using var reader = command.ExecuteReader();
+        bool found = false;
+
+        while (reader.Read())
+        {
+            found = true;
+            Console.WriteLine($"\nGrievance ID: {reader.GetInt32(0)}");
+            Console.WriteLine($"User ID: {reader.GetInt32(1)}");
+            Console.WriteLine($"Username: {reader.GetString(2)}");
+            Console.WriteLine($"Subject: {reader.GetString(3)}");
+            Console.WriteLine($"Description: {reader.GetString(4)}");
+            Console.WriteLine($"Status: {reader.GetString(5)}");
+            Console.WriteLine($"Submitted: {reader.GetDateTime(6):g}");
+            Console.WriteLine(reader.IsDBNull(7) ? "Resolved: Not resolved" : $"Resolved: {reader.GetDateTime(7):g}");
+        }
+
+        if (!found) Console.WriteLine("No grievances found.");
+    }
+
+    private void UpdateStatus()
+    {
+        Console.Write("Grievance ID: ");
+        if (!int.TryParse(Console.ReadLine(), out int grievanceID))
+        {
+            Console.WriteLine("Enter a valid grievance ID.");
+            return;
+        }
+
+        Console.WriteLine("1. In Progress\n2. Resolved\n3. Rejected");
+        Console.Write("Select the new status: ");
+        string? status = Console.ReadLine() switch
+        {
+            "1" => "In Progress",
+            "2" => "Resolved",
+            "3" => "Rejected",
+            _ => string.Empty
+        };
+
+        if (string.IsNullOrEmpty(status))
+        {
+            Console.WriteLine("Invalid grievance status.");
+            return;
+        }
+
+        const string sql = @"
+            UPDATE grievances
+            SET status = @status,
+                resolved_at = CASE WHEN @status = 'Resolved' THEN CURRENT_TIMESTAMP ELSE NULL END
+            WHERE grievanceid = @grievanceID;";
+
+        using var command = new NpgsqlCommand(sql, _connection);
+        command.Parameters.AddWithValue("status", status);
+        command.Parameters.AddWithValue("grievanceID", grievanceID);
+        Console.WriteLine(command.ExecuteNonQuery() > 0 ? "Grievance status updated." : "Grievance not found.");
+    }
+}
+
+public sealed class DatabaseService : IDisposable
+{
+    private readonly NpgsqlDataSource _dataSource;
+
+    public DatabaseService()
+    {
+        string? databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+        string connectionString;
+
+        if (!string.IsNullOrWhiteSpace(databaseUrl))
+        {
+            connectionString = CreateConnectionString(databaseUrl);
+        }
+        else
+        {
+            string? password =
+                Environment.GetEnvironmentVariable("databasePassword");
+            if (string.IsNullOrEmpty(password))
+            {
+                throw new InvalidOperationException(
+                    "Set DATABASE_URL or databasePassword to connect to Neon.");
+            }
+
+            connectionString =
+                $"Host=ep-young-surf-bk3w9gws-pooler.c-2.ap-southeast-2.aws.neon.tech;" +
+                $"Port=5432;Database=neondb;Username=neondb_owner;" +
+                $"Password={password};SSL Mode=Require;Channel Binding=Require;";
+        }
+
+        _dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+    }
+
+    public NpgsqlConnection OpenConnection() => _dataSource.OpenConnection();
+
+    public void Dispose() => _dataSource.Dispose();
+
+    private static string CreateConnectionString(string databaseUrl)
+    {
+        if (!Uri.TryCreate(databaseUrl, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != "postgresql" && uri.Scheme != "postgres"))
+        {
+            throw new InvalidOperationException(
+                "DATABASE_URL must be a valid PostgreSQL connection URI.");
+        }
+
+        string[] credentials = uri.UserInfo.Split(':', 2);
+        string username = Uri.UnescapeDataString(credentials[0]);
+        string password = credentials.Length == 2
+            ? Uri.UnescapeDataString(credentials[1])
+            : string.Empty;
+        string database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
+        if (string.IsNullOrWhiteSpace(username) ||
+            string.IsNullOrEmpty(password) ||
+            string.IsNullOrWhiteSpace(database))
+        {
+            throw new InvalidOperationException(
+                "DATABASE_URL must include a username, password, and database name.");
+        }
+
+        return new NpgsqlConnectionStringBuilder
+        {
+            Host = uri.Host,
+            Port = uri.IsDefaultPort ? 5432 : uri.Port,
+            Database = database,
+            Username = username,
+            Password = password,
+            SslMode = SslMode.Require,
+            ChannelBinding = ChannelBinding.Require
+        }.ConnectionString;
+    }
+}
+
+class Program
+{
+    static void Main()
+    {
+        try
+        {
+            using var database = new DatabaseService();
+            using var connection = database.OpenConnection();
+            var leaveRequests = new LeaveRequest(connection);
+            var payroll = new Payroll(connection);
+            var grievance = new Grievance(connection);
+
+            bool loggedIn = false;
+            while (!loggedIn)
+            {
+                Console.WriteLine("\n===== NZFTC LOGIN =====");
+                Console.Write("Username: ");
+                string username = Console.ReadLine() ?? string.Empty;
+                Console.Write("Password: ");
+                string password = Console.ReadLine() ?? string.Empty;
+
+                User? user = User.Authenticate(connection, username, password);
+                if (user is null)
+                {
+                    Console.WriteLine("Incorrect username or password.");
+                    continue;
+                }
+
+                if (user.Role.Equals("Admin", StringComparison.OrdinalIgnoreCase))
+                {
+                    new Admin(user, connection, leaveRequests, payroll, grievance).RunMenu();
+                    loggedIn = true;
+                }
+                else if (user.Role.Equals("Employee", StringComparison.OrdinalIgnoreCase))
+                {
+                    new Employee(user, connection, leaveRequests, payroll, grievance).RunMenu();
+                    loggedIn = true;
+                }
+                else
+                {
+                    Console.WriteLine("Invalid user role.");
+                }
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.WriteLine(ex.Message);
+            return;
+        }
+        catch (NpgsqlException ex)
+        {
+            Console.WriteLine("Database error: " + ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("Error: " + ex.Message);
+        }
+
+        Console.WriteLine("\nPress any key to exit...");
+        Console.ReadKey();
+    }
+}
